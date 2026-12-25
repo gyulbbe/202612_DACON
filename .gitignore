@@ -1,0 +1,14 @@
+# 모은 원자료와 혼자 보는 메모. 저장소에 올리지 않는다.
+/비공개/
+
+node_modules/
+dist/
+*.tsbuildinfo
+.wrangler/
+.dev.vars
+.env
+.env.*
+.DS_Store
+Thumbs.db
+desktop.ini
+.claude/

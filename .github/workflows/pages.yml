@@ -1,0 +1,77 @@
+# main에 올리면 앱을 묶어 GitHub Pages에 올린다.
+#   맨 위  지금 판
+#   /1/    1차 기획서를 낼 때의 판
+#   /2/    2차 설계서를 낼 때의 판
+#   /guide.pdf, /film.mp4  3차 설명자료와 시연 영상
+name: 앱 올리기
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  APP: 3차_프로토타입/app
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ env.APP }}/package-lock.json
+      - run: npm ci
+        working-directory: ${{ env.APP }}
+      - name: 묶기
+        env:
+          VITE_AI_URL: ${{ vars.VITE_AI_URL }}
+          VITE_REPO_URL: https://github.com/${{ github.repository }}
+        run: |
+          pdf='3차_프로토타입/앞뒤_3차_프로토타입_설명자료.pdf'
+          if [ -f "$pdf" ]; then export VITE_DOC_URL=./guide.pdf; fi
+          (cd "$APP" && npm run build)
+          mkdir -p site
+          cp -r "$APP/dist/." site/
+          if [ -f "$pdf" ]; then cp "$pdf" site/guide.pdf; fi
+          film='3차_프로토타입/앞뒤_시연영상.mp4'
+          if [ -f "$film" ]; then cp "$film" site/film.mp4; fi
+          for n in 1 2; do
+            old="3차_프로토타입/이전_판/${n}차"
+            if [ -d "$old" ]; then cp -r "$old" "site/$n"; fi
+          done
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: page
+        uses: actions/deploy-pages@v5
+
+  # 배포를 막지 않는 검사. 문서에 적은 숫자가 앱이 내는 값과 같은지도 본다.
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ env.APP }}/package-lock.json
+      - run: npm ci
+        working-directory: ${{ env.APP }}
+      - run: npm run check
+        working-directory: ${{ env.APP }}

@@ -1,0 +1,6 @@
+# 어느 컴퓨터에서 받아도 줄바꿈이 같게 한다. 시험이 글의 줄을 세기 때문이다.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.woff2 binary
+*.mp4 binary

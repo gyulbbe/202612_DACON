@@ -1,0 +1,30 @@
+# 앞뒤 AI 서버 (선택). 켜지 않아도 앱은 저장된 AI 판정과 코드로 움직입니다.
+# 배포: npx wrangler deploy -c worker/wrangler.toml
+name = "apdwi-ai"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[ai]
+binding = "AI"
+
+[vars]
+# 시험(scripts/exam.ts)을 통과한 모델 가운데 가장 싼 것을 적습니다.
+#   @cf/google/gemma-4-26b-a4b-it   Cloudflare 무료 한도(하루 10,000뉴런) 안에서 씁니다.
+#   claude-haiku-5-5, claude-opus-5-6   Claude API. 키는 여기 적지 말고 아래 명령으로 넣습니다.
+#     npx wrangler secret put ANTHROPIC_API_KEY -c worker/wrangler.toml
+#   Claude API는 미리 충전한 만큼만 쓰이도록 자동 충전을 꺼 둡니다.
+MODEL = "@cf/google/gemma-4-26b-a4b-it"
+# 시험을 보고 나서 정합니다: node scripts/exam.ts eval JKL --ai <배포한 주소>
+# 낸 어긋남의 90% 이상이 맞으면 yes. 아니면 no로 두고, AI가 고른 것은 "확인해 볼 것"에 따로 보입니다.
+LEAD = "no"
+# 앱을 올린 주소(끝에 / 없이). 여러 개면 쉼표로 나눕니다.
+ORIGINS = "https://gyulbbe.github.io,http://localhost:5173"
+
+# 한 사람이 1분에 30번까지. 공고 하나를 읽는 데 2번, 문의 하나에 1~2번을 씁니다.
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 30
+  period = 60
