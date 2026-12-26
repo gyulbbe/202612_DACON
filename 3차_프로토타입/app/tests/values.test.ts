@@ -65,6 +65,10 @@ describe('적힌 모양 그대로 값만 바꾸기', () => {
     expect(renderLike('2027.01.23', to, 2027)).toBe('2027.01.27')
     expect(renderLike('12/30 09:00', to, 2027)).toBe('1/27 10:00')
     expect(renderLike('1월 23일 오후 4시', { ...to, hh: 18 }, 2027)).toBe('1월 27일 오후 6시')
+    expect(renderLike('1월 27일(수) 정오', { ...to, hh: 18 }, 2027)).toBe('1월 27일(수) 오후 6시')
+    // 밤 12시를 "오후 12시"로 적으면 낮이 된다
+    expect(renderLike('1월 27일(수) 오후 6시', { ...to, hh: 24 }, 2027)).toBe('1월 27일(수) 자정')
+    expect(renderLike('1월 27일(수) 자정', { ...to, hh: 0 }, 2027)).toBe('1월 27일(수) 오전 0시')
   })
   it('숫자와 금액도 모양을 지킨다', () => {
     expect(renderLike('10페이지', { t: 'num', n: 12, unit: '쪽' }, 2027)).toBe('12페이지')

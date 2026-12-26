@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Dispatch } from 'react'
 import type { Action, Desk, View } from '../state/desk.ts'
-import { clock, movesOf, nowOf, today, wholeText } from '../state/desk.ts'
+import { clock, isCarried, movesOf, nowOf, today, wholeText } from '../state/desk.ts'
 import { changeLine, oddValues } from '../engine/notice.ts'
 import { applyEdits } from '../engine/apply.ts'
 import type { Edit, Rest } from '../engine/apply.ts'
@@ -172,7 +172,7 @@ function Done({ desk, view, dispatch, go }: { desk: Desk; view: View; dispatch: 
             {ready > 0 && <Button look="primary" onClick={() => go('inbox')}>문의 {ready}건 답변하기</Button>}
             {left + later > 0 && <Button onClick={() => go('decide', open[0]?.id)}>{left > 0 ? `남은 어긋남 ${left}개 정하기` : `미뤄 둔 어긋남 ${later}개 정하기`}</Button>}
             {left + later === 0 && view.left.more > 0 && <Button onClick={() => go('decide')}>더 적으면 좋은 것 보기</Button>}
-            {last && desk.prev && <Button look="quiet" onClick={() => dispatch({ type: 'revert' })}>반영 되돌리기</Button>}
+            {last && desk.prev && (isCarried(desk) ? <p className="self-center text-xs text-ink-500">대회 페이지에 옮겼다고 표시한 곳이 있어 되돌리지 않습니다. 바꾸려면 원문을 직접 고쳐 주세요.</p> : <Button look="quiet" onClick={() => dispatch({ type: 'revert' })}>반영 되돌리기</Button>)}
           </div>
         </div>
         <Moves moves={movesOf(desk)} moved={desk.moved} whole={wholeText(desk.places)} dispatch={dispatch} />

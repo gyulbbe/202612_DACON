@@ -6,7 +6,7 @@ import { draft, virtual } from '../data/virtual.ts'
 
 // 새로고침해도 하던 일이 남게 한다. 탭을 닫으면 사라지고, 붙여 넣은 글은 'AI에게도 읽히기'를 켠 경우에만 AI 서버로 나간다.
 const KEY = 'apdwi'
-const VERSION = 9
+const VERSION = 10
 export const SAMPLES = [hitl, draft, virtual]
 const stamp = `${VERSION}:${recorded.at}`
 

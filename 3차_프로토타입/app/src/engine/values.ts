@@ -364,16 +364,14 @@ export function show(v: Value, year?: number): string {
 
 export const mixText = (v: Mix) => v.parts.map((p) => (p.pct === undefined ? p.who : `${p.who} ${p.pct}%`)).join(' + ')
 
+/** 시각을 말로 적는다. "오후 12시"는 낮인지 밤인지 헷갈리므로 밤 12시는 24시나 자정으로, 그날이 시작하는 때는 "오전 0시"로 적는다. */
+const sayHour = ({ hh: h = 0, mm }: When) => `${h === 24 ? 24 : `${h === 12 ? '낮' : h > 12 ? '오후' : '오전'} ${h % 12 || h}`}시${mm ? ` ${mm}분` : ''}`
+const sayTime = (w: When) => (w.mm ? sayHour(w) : w.hh === 12 ? '정오' : w.hh === 24 ? '자정' : sayHour(w))
+
 /**
  * 원문에 적힌 모양을 그대로 두고 값만 바꾼다.
  * "2027년 1월 23일 10:00" → "2027년 1월 27일 10:00", "1/23 10:00" → "1/27 10:00"
  */
-const sayTime = (w: When) => {
-  const h = (w.hh ?? 0) % 24
-  if (!w.mm && h === 12) return '정오'
-  if (!w.mm && h === 0) return '자정'
-  return `${h === 12 ? '낮' : h > 12 ? '오후' : '오전'} ${h % 12 || 12}시${w.mm ? ` ${w.mm}분` : ''}`
-}
 export function renderLike(raw: string, next: Value, year: number): string {
   if (next.t === 'when') {
     const m = reDate().exec(raw)
@@ -393,20 +391,23 @@ export function renderLike(raw: string, next: Value, year: number): string {
       const was = clock(g)
       // 시각이 그대로면 "밤 11시 59분" 같은 말도 그대로 둔다
       if (g.hh !== undefined && ix.hh && next.hh !== undefined && !(was && was.hh === next.hh && (was.mm ?? 0) === (next.mm ?? 0))) {
-        const ap = g.ap
+        const ap = g.ap, si = raw.indexOf('시', ix.hh[1]), minute = ix.mm2 ? raw.indexOf('분', ix.mm2[1]) + 1 : 0
         let hh = next.hh
-        if (ap && ix.ap) {
-          edits.push([...ix.ap, hh === 12 ? '낮' : hh > 12 ? '오후' : '오전'])
-          hh = hh % 12 === 0 ? 12 : hh % 12
+        if (ap && ix.ap && hh === 24) edits.push([ix.ap[0], Math.max(ix.hh[1], si + 1, minute, ix.mm?.[1] ?? 0, ix.half?.[1] ?? 0), '자정'])
+        else {
+          if (ap && ix.ap) {
+            edits.push([...ix.ap, hh === 12 ? '낮' : hh > 12 ? '오후' : '오전'])
+            hh = hh % 12 || hh
+          }
+          edits.push([...ix.hh, g.hh.startsWith('0') || g.mm !== undefined && !ap ? p2(hh) : String(hh)])
+          // "오후 6시"에 분이 새로 필요하면 덧붙이고, "반"은 분으로 바꾼다
+          if (g.half && ix.half && next.mm !== 30) edits.push(next.mm ? [...ix.half, `${next.mm}분`] : [si + 1, ix.half[1], ''])
+          else if (g.mm === undefined && g.mm2 === undefined && !g.half && next.mm && si >= 0) edits.push([si + 1, si + 1, ` ${next.mm}분`])
+          if (g.mm !== undefined && ix.mm) edits.push([...ix.mm, p2(next.mm ?? 0)])
+          else if (g.mm2 !== undefined && ix.mm2) edits.push(next.mm || si < 0 ? [...ix.mm2, String(next.mm ?? 0)] : [si + 1, minute, ''])
         }
-        edits.push([...ix.hh, g.hh.startsWith('0') || g.mm !== undefined && !ap ? p2(hh) : String(hh)])
-        // "오후 6시"에 분이 새로 필요하면 덧붙이고, "반"은 분으로 바꾼다
-        const si = raw.indexOf('시', ix.hh[1])
-        if (g.half && ix.half && next.mm !== 30) edits.push([...ix.half, next.mm ? `${next.mm}분` : ''])
-        else if (g.mm === undefined && g.mm2 === undefined && !g.half && next.mm && si >= 0) edits.push([si + 1, si + 1, ` ${next.mm}분`])
-        if (g.mm !== undefined && ix.mm) edits.push([...ix.mm, p2(next.mm ?? 0)])
-        else if (g.mm2 !== undefined && ix.mm2) edits.push(next.mm || si < 0 ? [...ix.mm2, String(next.mm ?? 0)] : [si + 1, raw.indexOf('분', ix.mm2[1]) + 1, ''])
       }
+      if (g.word && ix.word && next.hh !== undefined && ((g.word === '정오' ? 12 : 24) !== next.hh || next.mm)) edits.push([...ix.word, sayTime(next)])
       let out = raw
       for (const [s, e, t] of edits.sort((a, b) => b[0] - a[0])) out = out.slice(0, s) + t + out.slice(e)
       return out
@@ -420,9 +421,7 @@ export function renderLike(raw: string, next: Value, year: number): string {
     // 범위의 끝에 시각만 적힌 경우
     const t = reTimeOnly.exec(raw)
     if (t && next.hh !== undefined) {
-      if (!/시/.test(raw)) return `${p2(next.hh)}:${p2(next.mm ?? 0)}`
-      const h = next.hh % 24
-      return `${h >= 12 ? '오후' : '오전'} ${h % 12 || 12}시${next.mm ? ` ${next.mm}분` : ''}`
+      return /시/.test(raw) ? sayHour(next) : `${p2(next.hh)}:${p2(next.mm ?? 0)}`
     }
     return show(next, year)
   }
@@ -431,7 +430,8 @@ export function renderLike(raw: string, next: Value, year: number): string {
     if (!/\d/.test(raw)) return `${n}${next.unit === '회' ? '번' : next.unit}`
     // 초로 적힌 길이, "3명에서 5명"처럼 두 수로 적힌 범위
     if (/초/.test(raw) && next.unit === '분') return next.hi !== undefined ? `${Math.round(next.n * 60)}초 이상 ${Math.round(next.hi * 60)}초` : `${Math.round(next.n * 60)}초`
-    if (/\d\s*(?:명|인)[^\d]*\d/.test(raw)) return next.hi !== undefined ? `${next.n}명~${next.hi}명` : `${n}명`
+    // 사이에 적힌 말은 그대로 두고 두 수만 바꾼다: "2인 이상 5인" → "2인 이상 4인"
+    if (/\d\s*(?:명|인)[^\d]*\d/.test(raw)) return next.hi !== undefined ? raw.replace(/\d+([^\d]+)\d+/, (_, mid: string) => `${next.n}${mid}${next.hi}`) : `${n}명`
     return raw.replace(/\d+(?:\.\d+)?(?:\s*[~∼～-]\s*\d+)?/, n)
   }
   if (next.t === 'money') {

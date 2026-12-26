@@ -293,7 +293,7 @@ export function renderRatio(items: RatioItem[], item: RatioItem, mix: Mix): stri
 export function renameRatio(item: RatioItem, mix: Mix): string | null {
   const off = hits(item.name).filter((h) => !has(mix.parts, h.who))
   if (!off.length || hits(item.name).some((h) => has(mix.parts, h.who))) return null
-  return item.name.slice(0, off[0].at) + mix.parts.map((p) => p.who).join('·') + item.name.slice(off[off.length - 1].end)
+  return item.name.slice(0, off[0].at) + mix.parts.map((p) => p.who).join('·') + item.name.slice(item.name.slice(0, off[off.length - 1].end).trimEnd().length)
 }
 
 // ── 무엇을 몇 %로 더하는가 ─────────────────────────────

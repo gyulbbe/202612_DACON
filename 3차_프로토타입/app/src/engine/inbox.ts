@@ -127,13 +127,21 @@ function aspect(t: string, f: Finding): number {
 /** AI가 고른 어긋남이 글과 실제로 이어지는가 */
 export const touches = (t: string, f: Finding) => aspect(t, f) >= 1
 
+/** 분량이나 크기를 묻는 말. "발표자료 PDF는 몇 쪽까지인가요?"의 PDF는 형식을 물은 것이 아니다. */
+const SIZE = /몇\s*(?:쪽|페이지|장(?!소)|슬라이드|MB|메가)|분량|쪽\s*수|장\s*수|페이지\s*수|용량|크기|글자\s*수/i
+/** 서류 이름에 바로 이어 마감을 묻는 말: "기획서 접수 마감이 언제예요?" */
+const DUE_OF = /(?:기획|제안|계획|보고|설계|명세)(?:서|안)(?:(?!신청)[^.?\n]){0,12}(?:언제|며칠|마감|기한)/
 /** 어긋남에 대한 문의인지: 같은 제출물·단계와 마감 같은 낱말이 함께 나오는가 */
 export function matchConflict(t: string, findings: Finding[]): Finding | undefined {
   const things = thingsIn(t), st = stageIn(t)
   let best: { f: Finding; s: number } | undefined
   for (const f of findings) {
-    if (f.kind !== 'conflict') continue
+    if (f.kind !== 'conflict' || (/형식/.test(f.title) && SIZE.test(t) && !/형식|확장자/.test(t))) continue
     const fs = stageIn(f.title)
+    // 다른 단계의 일이나, 참가 신청을 물었는데 제출 마감이면 잇지 않는다
+    if (fs && st && /^\d차$/.test(fs) && /^\d차$/.test(st) && fs !== st && !t.includes(fs)) continue
+    const head = t.split('\n')[0], own = DUE_OF.test(head) && thingsIn(f.title).some((x) => things.includes(x))
+    if (/제출 마감$/.test(f.title) && /(?:참가|참여)?\s*(?:신청|접수|등록)/.test(head) && !own && !/제출|내[야나]|올[려리]|자료|작품|파일/.test(head)) continue
     const s = aspect(t, f) + (thingsIn(f.title).some((x) => things.includes(x)) ? 2 : 0) + (fs && fs === st ? 1 : 0) + likeness(f.title, t.slice(0, 80))
     if (s >= 2.5 && (!best || s > best.s)) best = { f, s }
   }

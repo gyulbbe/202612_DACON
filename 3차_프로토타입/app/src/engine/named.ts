@@ -226,6 +226,29 @@ export function findWays(places: Place[]): Finding[] {
 // ── 여러 형식 가운데 하나 ─────────────────────────────
 
 const FILES = ['PDF', 'PPT', 'HWP', 'DOC', 'MP4', 'MOV', 'AVI', 'JPG', 'PNG']
+/** 나란히 적은 형식 사이에 올 수 있는 말. "(권장)"이나 "(10MB 이하)" 같은 괄호는 건너뛴다. 문장이나 표의 칸, 다른 제출물 이름을 넘으면 따로 적은 형식이다. */
+const BESIDE = /^(?:[(（][^()（）]*[)）]|[ ()（）,./·ㆍ*]|(?:또는|혹은|이나|나) *(?:이미지|그림|사진)|또는|혹은|이나|나|및|와|과|으?로|파일|형식|문서|아래아|MS|한글|워드|파워포인트|(?:각 ?)?\d+ ?[부개]|[가-힣]{1,4}[용본](?= ))*$/i
+/** 형식 바로 뒤의 괄호 가운데 달리 부른 이름("(PPTX)")과 "(권장)", 그리고 그 형식만의 조건("(20MB 이하)", "(붙임 양식)"). "PDF(또는 HWP)"의 괄호는 조건이 아니다. */
+const FAVOR = String.raw`(?: ?파일)? ?[(（]\s*(?:권장|추천|선호|우선|가능)\s*[)）]`, ALSO = String.raw`(?: ?파일)? ?[(（](?:[A-Za-z.,*/·ㆍ ]|한글|아래아|워드|파워포인트|파일)+[)）]`
+export const TERM = String.raw`(?:${FAVOR}|${ALSO})*((?!${FAVOR}|${ALSO})(?: ?파일)? ?[(（](?![^()（）]*(?:${FILES.join('|')}))[^()（）]+[)）])`
+const termOf = (s: string) => new RegExp(`^${TERM}`, 'i').exec(s), spaced = (x: string) => /\s[(（]/.test(x)
+/** 용량, 쪽수, 시간, 화질. "1080p"는 쪽수가 아니다. */
+const UNITS = [/\d\s*(?:KB|[MG]B?(?![a-z])|[KMG]byte|메가|기가)/i, /\d\s*(?:쪽|장|페이지|슬라이드|매|면)|(?<!\d)\d\d?\s*p(?![a-z])/i, /\d\s*(?:분|초)/, /(?<!\d)(?:\d{3,4}\s*p|\d\s*K)(?![a-z])/i]
+const sized = (x: string) => UNITS.some((u) => u.test(x)), alike = (x: string, y: string) => UNITS.some((u) => u.test(x) && u.test(y))
+/** 여러 형식을 적은 글을 "PDF(10MB 이하)로만"의 PDF 자리에 옮길 때 같은 조건이나 "파일"을 두 번 적지 않는다. 옮길 글과, 그 자리 뒤에서 함께 바꿀 길이. */
+export function fitTerm(text: string, name: string, next: string): [text: string, eat: number] {
+  const bare = (x: string) => x.replace(/^[^(（]*/, ''), there = termOf(next), same = (x: string) => bare(x) === bare(there![1]) || alike(x, there![1])
+  const tail = /(?: ?파일)? ?[(（][^()（）]*[)）]$/.exec(text)?.[0] ?? '', head = text.slice(0, text.length - tail.length)
+  // 마지막 형식의 자리면 거기 적힌 조건을 그대로 둔다. 용량이 서로 다르면 용량 항목에서 따로 정한다.
+  if (there && tail && same(tail) && new RegExp(`${name}X?[)）]?$`, 'i').test(head)) return [head, 0]
+  const own = new RegExp(`${name}X?[)）]?${TERM}`, 'is').exec(text)?.[1]
+  if (there && own && same(own)) return [text, there[0].length]
+  return [text, /파일 ?[(（][^()（）]+[)）]$/.test(text) ? /^ ?파일/.exec(next)?.[0].length ?? 0 : 0]
+}
+/** "제출 파일은", "작성하고 파일은", "제출 형식:"처럼 다른 제출물의 이름이 아닌 말. "첨부 파일은"과 "로고 파일은"은 다른 제출물이다. */
+const SELF = /(?:^|[^가-힣\s]|(?:(?<![로원참광공])고|[며되에로후뒤])\s)\s*(?:(?:제출|접수|최종|작성|업로드)\s*){0,2}(?:파일|형식|포맷|확장자|문서|제출|(?<=(?:제출|접수|최종)\s*)(?:양식|서식))\s*(?:(?:형식|종류|확장자)\s*)?(?:[은는]|[(（[<:：-])\s*$/
+/** 하나만 고르라는 끝말. 하나로 정하면 함께 지우고, 다른 줄로 옮기지는 않는다. */
+const PICK_ONE = /^(?:\s*(?:파일\s*)?중(?:에서)?\s*(?:(?:하나|(?:한|1)\s*(?:가지|개|종)|택\s*(?:1|일|하나))(?:의(?=\s*(?:파일|형식))|[를을]?\s*(?:선택|택)?(?:하여|해서?)|[를을]\s*골라서?)?|선택(?:하여|해서?))|\s*[(（]\s*택\s*(?:1|일)\s*[)）]|\s*,\s*택\s*(?:1|일)(?=\s*[)）]))/
 /** 한쪽은 "PDF로만", 다른 쪽은 "한글 또는 워드"라고 하는가. 두 줄이 받는 형식이 하나도 겹치지 않으면 어긋남이다. */
 export function findFileSets(places: Place[], facts: Fact[]): Finding[] {
   const single = facts.filter((f) => f.subject.attr === '파일 형식' && f.value.t === 'format')
@@ -234,20 +257,37 @@ export function findFileSets(places: Place[], facts: Fact[]): Finding[] {
     if (p.kind === 'data' || p.kind === 'prize') continue
     for (const l of toLines(p)) {
       if (!/또는|혹은|이나|중\s*(?:하나|택)/.test(l.text) || /변환|불가|금지|제외|원본|깨져/.test(l.text)) continue
-      const fs = findFormats(l.text).filter((f) => FILES.includes((f.value as Format).name))
-      const names = [...new Set(fs.map((f) => (f.value as Format).name))], things = thingsIn(`${l.item ?? ''} ${l.text}`)
-      if (names.length < 2 || !things.length) continue
-      // 한쪽은 "MP4만 받습니다", 다른 쪽은 "MP4 또는 MOV"
-      const only = (x: Fact) => { const own = sentencesOf(x.line).find((s) => s.start <= x.span.start && x.span.end <= s.end)?.text ?? x.line.text; return /(?:파일)?(?:만|으?로만)\s*(?:받|인정|제출|내|올)/.test(own.slice(own.indexOf(x.raw))) }
-      const s = single.find((x) => !(x.span.place === l.place && x.line.n === l.n) && (!names.includes((x.value as Format).name) || only(x)) && thingsOf(x.subject).some((t) => things.some((u) => samePlan(t, u))))
-      if (!s || out.some((o) => o.title === `${things[0]} 파일 형식`)) continue
-      const from = fs[0].start - (/(?:한글|워드|파워포인트)\s*\($/.exec(l.text.slice(0, fs[0].start))?.[0].length ?? 0), last = fs[fs.length - 1]
-      const to = last.end + (l.text[last.end] === ')' ? 1 : 0), text = l.text.slice(from, to)
-      const set = fact(out.length, l, l.start + from, l.start + to, { t: 'text', text }, '파일 형식')
-      out.push({
-        id: `t-files-${things[0]}`, kind: 'conflict', check: '값', title: `${things[0]} 파일 형식`, weight: 'high', why: names.includes((s.value as Format).name) ? `한쪽은 ${(s.value as Format).name}만 받는다고 하고, 다른 쪽은 ${text}라고 합니다.` : '받는 파일 형식이 적힌 데마다 다르고, 겹치는 형식이 없습니다.',
-        options: [{ label: (s.value as Format).name, value: s.value, facts: [s] }, { label: text, value: set.value, facts: [set] }], spans: [s.span, set.span], source: 'rule',
-      })
+      const fs = findFormats(l.text).filter((f) => FILES.includes((f.value as Format).name)).sort((x, y) => x.start - y.start)
+      const nameOf = (f: (typeof fs)[number]) => (f.value as Format).name, all = fs.map(nameOf), runs: (typeof fs)[] = [], endOf = (r: typeof fs) => r[r.length - 1].end
+      if (new Set(all).size < 2) continue
+      for (const f of fs) { const r = runs[runs.length - 1], gap = r && l.text.slice(endOf(r), f.start); if (r && BESIDE.test(gap) && !thingsIn(gap.replace(/\d\s*슬라이드/g, '')).length) r.push(f); else runs.push([f]) }
+      for (const [i, run] of runs.entries()) {
+        // 한 줄에 "사업계획서(HWP 또는 PDF), 동의서(PDF)"처럼 여럿이면 바로 앞에 적힌 제출물의 형식이다
+        const names = [...new Set(run.map(nameOf))], near = runs.length > 1 ? thingsIn(l.text.slice(i ? endOf(runs[i - 1]) : 0, run[0].start)) : [], things = near.length ? near : thingsIn(`${l.item ?? ''} ${l.text}`)
+        // 바로 앞에 다른 이름이 적혀 있으면("재학증명서 1부(PDF 또는 JPG)") 그것의 형식이다
+        const lead = i ? l.text.slice(endOf(runs[i - 1]), run[0].start) : '', other = !near.length && /[가-힣](?:\s*\d+\s*[가-힣])?\s*[(（[<:：-]\s*$|[가-힣][은는]\s*$/.test(lead) && !SELF.test(lead)
+        if (!things.length || other || (names.length < 2 && (!near.length || single.some((x) => x.span.place === l.place && x.span.start === l.start + run[0].start)))) continue
+        // 한쪽은 "MP4만 받습니다", 다른 쪽은 "MP4 또는 MOV"
+        const only = (x: Fact) => { const own = sentencesOf(x.line).find((s) => s.start <= x.span.start && x.span.end <= s.end)?.text ?? x.line.text; return /(?:파일)?(?:만|으?로만)\s*(?:받|인정|제출|내|올)/.test(own.slice(own.indexOf(x.raw))) }
+        const of = (x: Fact) => things.find((u) => thingsOf(x.subject).some((t) => samePlan(t, u)))
+        const s = single.find((x) => !(x.span.place === l.place && x.line.n === l.n) && (!all.includes((x.value as Format).name) || only(x)) && of(x)), thing = s && of(s)
+        if (!s || (names.length < 2 && names[0] === (s.value as Format).name) || out.some((o) => o.title === `${thing} 파일 형식`)) continue
+        // "1부(HWP 또는 PDF)"의 괄호는 값이 아니고, "한글(HWP)"의 괄호는 값과 함께 바뀐다
+        const from = run[0].start - (/(?:(?:아래아|MS) ?)?(?:(?:한글|워드|파워포인트)\s*\()?$/i.exec(l.text.slice(0, run[0].start))?.[0].length ?? 0), inner = l.text.slice(from, endOf(run))
+        const shut = endOf(run) + (inner.split(/[(（]/).length > inner.split(/[)）]/).length ? /^\s*(?:파일|형식)?\s*[)）]/.exec(l.text.slice(endOf(run)))?.[0].length ?? 0 : 0), rest = l.text.slice(shut), last = nameOf(run[run.length - 1]) === (s.value as Format).name
+        // 앞 형식에도 같은 단위의 조건이나 같은 모양의 괄호가 있으면 끝 괄호는 마지막 형식만의 것이라, 지우는 형식의 것이 남지 않게 함께 바꾼다. 아니면 "PPT(PPTX) 또는 PDF (20장 이내)"처럼 함께 붙은 제한이라 남긴다.
+        const tail = termOf(rest), favor = new RegExp(`^${FAVOR}`).exec(rest)?.[0].length ?? 0, skip = tail?.[0].length ?? favor, theirs = run.filter((f) => nameOf(f) !== nameOf(run[run.length - 1])).flatMap((f) => termOf(l.text.slice(f.end).replace(/^[)）]/, ''))?.[1] ?? [])
+        const mine = !!tail && theirs.some((x) => alike(x, tail[1]) || (spaced(x) === spaced(tail[1]) && (sized(x) || !sized(tail[1])))), own = (last ? PICK_ONE.test(rest.slice(skip)) : mine) ? skip : last ? 0 : favor
+        const end = shut + own, pick = PICK_ONE.exec(l.text.slice(end))?.[0].length ?? 0
+        // "HWP, PDF 중 하나"를 다른 줄에 옮길 때는 "HWP 또는 PDF"라고 적는다
+        const upto = last && mine && !own ? end + skip : end, raw = l.text.slice(from, upto), k = pick && !/또는|혹은|이나/.test(raw) ? run.findLastIndex((f, j) => j > 0 && nameOf(f) !== nameOf(run[j - 1])) : 0
+        const text = k > 0 ? l.text.slice(from, run[k - 1].end) + l.text.slice(run[k - 1].end, upto).replace(/^((?:[)）]|\s*[(（][^()（）]*[)）]|\s*파일(?![가-힣]))*)\s*(?:[,/·ㆍ]|와|과|및|나)?\s*/, '$1 또는 ') : raw
+        const set = fact(out.length, l, l.start + from, l.start + end + pick, names.length < 2 ? run[0].value : { t: 'text', text }, '파일 형식')
+        out.push({
+          id: `t-files-${thing}`, kind: 'conflict', check: '값', title: `${thing} 파일 형식`, weight: 'high', why: names.includes((s.value as Format).name) ? `한쪽은 ${(s.value as Format).name}만 받는다고 하고, 다른 쪽은 ${text}라고 합니다.` : '받는 파일 형식이 적힌 데마다 다르고, 겹치는 형식이 없습니다.',
+          options: [{ label: (s.value as Format).name, value: s.value, facts: [s] }, { label: names.length < 2 ? names[0] : text, value: set.value, facts: [set] }], spans: [s.span, set.span], source: 'rule',
+        })
+      }
     }
   }
   return out

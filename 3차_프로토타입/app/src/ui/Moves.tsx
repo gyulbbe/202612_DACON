@@ -8,13 +8,8 @@ import { Diff } from './Diff.tsx'
 import { Button } from './parts.tsx'
 import { cx } from './util.ts'
 
-/** 대회 페이지의 그 칸에 붙여 넣을 글. 표라면 바뀐 칸만, 비율 칸이라면 이름과 비율을 이은 말이다. */
-function pasteOf({ edit, text }: Move): string {
-  if (/\n/.test(text)) return cells(text)
-  if (!text.includes('\t')) return text
-  const at = Math.max(0, edit.lineBefore.indexOf(edit.before))
-  return text.split('\t')[edit.lineBefore.slice(0, at).split('\t').length - 1] ?? text
-}
+/** 대회 페이지의 그 칸에 붙여 넣을 글. 비율 칸이라면 이름과 비율을 이은 말이고, 칸이나 줄을 비웠으면 빈 글이다. */
+const pasteOf = ({ edit }: Move) => cells(edit.after)
 
 /**
  * 대회 시스템과 이어져 있지 않으므로 고친 문장은 사람이 옮긴다.
@@ -23,13 +18,13 @@ function pasteOf({ edit, text }: Move): string {
 export function Moves({ moves, moved, whole, dispatch }: { moves: Move[]; moved: Desk['moved']; whole: string; dispatch: Dispatch<Action> }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
-  const [missed, setMissed] = useState<Move[] | null>(null)
+  const [missed, setMissed] = useState<string[] | null>(null)
   const done = moves.filter((m) => moved[m.key]).length
   const check = () => {
-    const miss = notMoved(moves, text)
+    const miss = notMoved(moves, text).map((m) => m.key)
     setMissed(miss)
-    dispatch({ type: 'moved', keys: moves.map((m) => m.key), on: false })
-    dispatch({ type: 'moved', keys: moves.filter((m) => !miss.includes(m)).map((m) => m.key), on: true })
+    dispatch({ type: 'moved', keys: miss, on: false })
+    dispatch({ type: 'moved', keys: moves.map((m) => m.key).filter((k) => !miss.includes(k)), on: true })
   }
   if (!moves.length) return null
   return (
@@ -44,11 +39,11 @@ export function Moves({ moves, moved, whole, dispatch }: { moves: Move[]; moved:
           <li key={m.key} className="flex items-start gap-3 px-3 py-2.5">
             <input type="checkbox" id={m.key} checked={Boolean(moved[m.key])} onChange={(e) => dispatch({ type: 'moved', keys: [m.key], on: e.target.checked })} className="mt-1 size-4 shrink-0 accent-pick-600" />
             <label htmlFor={m.key} className="min-w-0 flex-1 cursor-pointer text-sm">
-              <span className="block text-xs text-ink-500"><b className="font-semibold text-ink-700">{m.title}</b> · {m.edit.where}</span>
+              <span className="block text-xs text-ink-500"><b className="font-semibold text-ink-700">{m.title}</b> · {m.edit.where}{!pasteOf(m) && (m.gone ? ' · 이 줄은 지웁니다' : ' · 이 칸은 비웁니다')}</span>
               <Diff e={m.edit} />
-              {missed?.includes(m) && <span className="mt-0.5 block text-xs font-semibold text-find-700">붙여 넣은 공고에서 이 문장을 찾지 못했습니다.</span>}
+              {missed?.includes(m.key) && !moved[m.key] && <span className="mt-0.5 block text-xs font-semibold text-find-700">{m.gone ? '붙여 넣은 공고에 이 줄이 아직 남아 있습니다.' : '붙여 넣은 공고에서 이 문장을 찾지 못했습니다.'}</span>}
             </label>
-            <Copy text={pasteOf(m)} label="복사" />
+            {pasteOf(m) && <Copy text={pasteOf(m)} label="복사" />}
           </li>
         ))}
       </ul>

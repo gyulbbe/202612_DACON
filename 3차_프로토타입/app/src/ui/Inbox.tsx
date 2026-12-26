@@ -85,7 +85,7 @@ function Detail({ bundle, desk, view, dispatch, go }: { bundle: Seen[]; desk: De
   const canReply = s.state === 'ready' || s.state === 'answered'
   const whole = desk.places.map((p) => p.text).join('\n')
   const odd = canReply ? oddValues(text, {
-    decided: s.entry ? [s.entry.value, s.entry.sentence, ...s.entry.edits.map((e) => e.after)].join('\n') : s.line?.text ?? '',
+    decided: s.entry ? [s.value ?? s.entry.value, s.entry.sentence, ...s.entry.edits.map((e) => e.after)].join('\n') : s.line?.text ?? '',
     before: desk.log.flatMap((e) => e.edits.map((x) => x.before)).join('\n'), whole,
   }, view.year) : []
   const done = bundle.every((b) => desk.replied[b.post.id])
@@ -107,7 +107,7 @@ function Detail({ bundle, desk, view, dispatch, go }: { bundle: Seen[]; desk: De
         {s.state === 'decide' && (
           <>
             <p className="font-semibold">{s.finding ? s.finding.kind === 'conflict' ? `${quoted(s.finding.title, '이/가')} 서로 다르게 적혀 있습니다.` : `"${s.finding.title}"의 답이 공고에 없습니다.` : '공고에 답이 없습니다.'}</p>
-            <p className="mt-1 text-sm text-ink-700">먼저 정하고 공고에 반영하면 {bundle.length > 1 ? `문의 ${bundle.length}건의 답변이 한꺼번에` : '답변이'} 준비됩니다.</p>
+            <p className="mt-1 text-sm text-ink-700">{bundle.every((b) => b.post.answer) ? '답변은 이미 나갔습니다. 공고도 같은 내용으로 맞춰 주세요.' : `먼저 정하고 공고에 반영하면 ${bundle.length > 1 ? `문의 ${bundle.length}건의 답변이 한꺼번에` : '답변이'} 준비됩니다.`}</p>
             {s.finding && <Button look="primary" className="mt-3" onClick={() => go('decide', s.finding!.id)}>정하러 가기</Button>}
           </>
         )}
@@ -155,8 +155,9 @@ function Sort({ bundle, desk, view, dispatch }: { bundle: Seen[]; desk: Desk; vi
   const gapOf = (id: string) => view.all.find((f) => f.bankId === id)?.id
   const set = (topic: Topic, findingId?: string) => bundle.forEach((b) => dispatch({ type: 'relink', id: b.post.id, link: { topic, findingId, ask: b.link.ask, by: 'person' } }))
   // 이미 공고에 반영한 것도 그대로 고를 수 있어야 답변이 이어진다
-  const fixed = desk.log.filter((e) => !/^[qp]-/.test(e.findingId)).map((e) => ({ id: e.findingId, title: `${e.title} (반영함)` }))
-  const conflicts = [...view.all.filter((f) => !f.bankId && !f.id.startsWith('p-')), ...fixed]
+  // 두 번 고친 것은 하나만, 고쳤다가 다시 어긋난 것은 어긋난 쪽으로만 보인다
+  const open = view.all.filter((f) => !f.bankId && !f.id.startsWith('p-')), done = new Map(desk.log.filter((e) => !/^[qp]-/.test(e.findingId)).map((e) => [e.findingId, `${e.title} (반영함)`]))
+  const conflicts = [...open, ...[...done].filter(([id]) => !open.some((f) => f.id === id)).map(([id, title]) => ({ id, title }))]
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-100 px-5 py-3 text-sm">
       <label htmlFor="sort" className="font-semibold">문의 주제</label>

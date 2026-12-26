@@ -4,7 +4,8 @@ import { toLines } from './segment.ts'
 /** 공고에서 뽑아 문장 후보에 끼워 넣는 말 */
 export interface Context {
   doc: string
-  pages?: number
+  /** 쪽수 제한이 하나뿐이고 어느 문서의 것인지 그 줄에 적혀 있을 때의 문서 이름과 쪽수 */
+  limit?: { doc: string; pages: number }
   text: string
 }
 
@@ -43,9 +44,9 @@ export const BANK: BankItem[] = [
     id: 'Q01', short: '분량 범위', question: '쪽수 제한에 표지와 부록도 들어가나요?', enough: "쪽수 제한에 표지·목차·부록이 들어가는지 빠지는지 적혀 있거나, '전체 N쪽'이라고 적혀 있다.", asked: { inquiries: 6, contests: 2 },
     need: /\d+\s*(?:페이지|쪽|장|p)\s*(?:이내|이하|미만|안팎|내외|분량|[을를]?\s*(?:넘|초과))|최대\s*\d+\s*(?:페이지|쪽|장)/i, cue: /\d+\s*(?:페이지|쪽|장|p)\s*(?:이내|이하|미만|분량|안팎|내외|[을를]?\s*(?:넘|초과))|최대\s*\d+\s*(?:페이지|쪽|장)/i,
     answer: /(?:표지|부록|목차|참고\s*문헌|appendix).{0,18}(?:포함|제외|빼고|뺀|빼며|세지|들어가|들어갑|넣지)|(?:전체|총)\s*\d+\s*(?:페이지|쪽|장)/i,
-    choices: (c) => [
-      { label: '모두 포함', sentence: `${c.doc} 분량은 표지·목차·부록·참고문헌을 모두 포함해 ${c.pages ?? 'N'}쪽 이내입니다.` },
-      { label: '본문만', sentence: `${c.doc} 분량은 본문 기준 ${c.pages ?? 'N'}쪽 이내이며, 표지·목차·부록·참고문헌은 세지 않습니다.` },
+    choices: ({ limit }) => [
+      { label: '모두 포함', sentence: limit ? `${limit.doc} 분량은 표지·목차·부록·참고문헌을 모두 포함해 ${limit.pages}쪽 이내입니다.` : '쪽수에는 표지·목차·부록·참고문헌이 모두 포함됩니다.' },
+      { label: '본문만', sentence: limit ? `${limit.doc} 분량은 본문 기준 ${limit.pages}쪽 이내이며, 표지·목차·부록·참고문헌은 세지 않습니다.` : '쪽수를 셀 때 표지·목차·부록·참고문헌은 세지 않습니다.' },
     ],
   },
   {
@@ -291,8 +292,10 @@ export function askByRule(places: Place[]): Verdict[] {
 export function contextOf(places: Place[]): Context {
   const text = places.map((p) => p.text).join('\n')
   const doc = /기획서|제안서|보고서|설계서/.exec(text)?.[0] ?? '제출 문서'
-  const pg = /(\d+)\s*(?:페이지|쪽|장|p)\s*(?:이내|이하|미만)/i.exec(text)
-  return { doc, pages: pg ? Number(pg[1]) : undefined, text }
+  const said = places.flatMap((p) => `${p.above ?? ''}\n${p.text}`.split('\n')).flatMap((l) => [...l.matchAll(/(\d+)\s*(?:페이지|쪽|장|p(?![a-z]))(\s*(?:이내|이하))?/gi)].map((m) => ({ l, pages: Number(m[1]), top: Boolean(m[2]) })))
+  const one = new Set(said.map((s) => s.pages)).size === 1 ? said.find((s) => s.top) : undefined
+  const of = one && [...new Set(one.l.match(/기획서|기획안|제안서|보고서|설계서|설명서|발표\s*자료|요약서|신청서|계획서/g))]
+  return { doc, limit: one && of?.length === 1 ? { doc: of[0], pages: one.pages } : undefined, text }
 }
 
 export const priority = (b: BankItem) => b.asked.contests * 3 + b.asked.inquiries

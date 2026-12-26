@@ -35,13 +35,13 @@ export function Log({ desk, view, go }: { desk: Desk; view: View; go: (to: strin
         {[...desk.log].reverse().map((e, i) => {
           const asked = view.seen.filter((s) => s.entry === e)
           return (
-            <li key={e.findingId + i} className="rounded-lg border border-line-200 bg-white px-5 py-4">
+            <li key={`${i}:${e.findingId}`} className="rounded-lg border border-line-200 bg-white px-5 py-4">
               <div className="flex items-start gap-3">
                 <Glyph kind="done" className="mt-0.5" />
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold">{e.title}</p>
                   <p className="text-sm font-semibold text-pick-700">{e.value ?? e.sentence}</p>
-                  <ul className="mt-2 space-y-1.5 text-sm">{e.edits.map((x) => <li key={x.id}><span className="text-xs text-ink-500">{x.where}{x.by === 'ai' && ' · AI가 쓴 초안을 확인해 넣음'}</span><Diff e={x} /></li>)}</ul>
+                  <ul className="mt-2 space-y-1.5 text-sm">{e.edits.map((x, k) => <li key={`${k}:${x.id}`}><span className="text-xs text-ink-500">{x.where}{x.by === 'ai' && ' · AI가 쓴 초안을 확인해 넣음'}</span><Diff e={x} /></li>)}</ul>
                   <p className="mt-2 text-xs text-ink-500">{e.at} · {e.posted ? '올린 뒤 고침' : '올리기 전에 고침'}{asked.length > 0 && ` · 관련 문의 ${asked.length}건 중 ${asked.filter((s) => desk.replied[s.post.id]).length}건 답변`}</p>
                 </div>
               </div>

@@ -85,6 +85,12 @@ describe('고친 다음', () => {
     const done = reduce(d, { type: 'apply', at: '오늘' })
     expect(done.places.map((p) => p.text).join('\n')).toContain('3/25 13:00 ~ 3/25 18:00')
     expect(done.places.map((p) => p.text).join('\n')).not.toMatch(/3\/26|3월 26일/)
+    // 하루에 끝나는 결과 발표는 시작만 옮기지 않는다
+    const day = decide(openDesk({ ...draft, id: 'mine', from: undefined, posts: [], text: '새싹 대회\n[일정]\n최종 결과 발표\n4/30 14:00 ~ 4/30 18:00\n[안내]\n최종 결과는 5월 3일 14:00에 발표합니다.' }), '최종 결과 발표', /5월 3일/)
+    expect(view(day).edits[0].edits.map((e) => e.lineAfter)).toEqual(['5/3 14:00 ~ 5/3 18:00'])
+    // 바꾼 말의 받침이 달라지면 뒤의 조사도 맞춘다
+    const night = decide(openDesk({ ...draft, id: 'mine', from: undefined, posts: [], text: '새싹 대회\n[일정]\n- 작품 접수: 5월 3일 09:00 ~ 5월 20일 24:00\n[제출]\n제출 마감인 5월 20일 오후 6시가 지나면 제출할 수 없습니다.' }), '제출 마감', /24:00/)
+    expect(view(night).edits[0].edits.map((e) => e.lineAfter).at(-1)).toBe('제출 마감인 5월 20일 자정이 지나면 제출할 수 없습니다.')
   })
   it('어긋난 값을 고친 뒤의 답변에는 어디를 고쳤는지 적는다', () => {
     const d = reduce(decide(openDesk(virtual), '예선 기획서 제출 마감', /3월 15일/), { type: 'apply', at: '오늘' })

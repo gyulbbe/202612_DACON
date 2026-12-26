@@ -1,10 +1,11 @@
 import type { Edit } from '../engine/apply.ts'
+import { spotOf } from '../engine/apply.ts'
 import { cells } from '../engine/notice.ts'
 import { flat } from './util.ts'
 
 /** 줄 하나의 고치기 전과 뒤. 바뀐 글자만 칠한다. */
 export function Diff({ e }: { e: Edit }) {
-  if (e.start === e.end) return <p className="mt-0.5 leading-6 font-medium text-pick-700"><span className="mr-1 text-xs text-ink-500">새로 적음</span>{e.after.trim()}</p>
+  if (!e.before.trim()) return <p className="mt-0.5 leading-6 font-medium text-pick-700"><span className="mr-1 text-xs text-ink-500">새로 적음</span>{e.after.trim()}</p>
   if (/\n/.test(e.before + e.after)) return (
     <p className="mt-0.5 leading-6 tabular-nums">
       <del className="text-ink-400 decoration-find-600">{cells(e.before)}</del>{' '}
@@ -12,7 +13,7 @@ export function Diff({ e }: { e: Edit }) {
     </p>
   )
   const base = e.lineBefore
-  const s = base.indexOf(e.before)
+  const s = spotOf(e)
   const lead = s >= 0 ? base.slice(0, s) : '', tail = s >= 0 ? base.slice(s + e.before.length) : ''
   // 앞뒤로 같은 낱말은 빼고 정말 달라진 낱말만 보여 준다
   let a = 0

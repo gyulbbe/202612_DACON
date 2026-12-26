@@ -40,15 +40,20 @@ function splitFree(text: string): Place[] {
     const at = lines.flatMap((l, i) => (isTitle(re, l) ? [i] : []))
     if (at.length >= 2 && (!best || at[0] < best.at[0])) best = { re, at }
   }
-  if (!best) return [{ id: 'p0', kind: 'etc', name: '붙여 넣은 글', text }]
+  if (!best) return [{ id: 'p0', kind: 'etc', name: '붙여 넣은 글', text, above: '' }]
   const out: Place[] = []
   const pre = lines.slice(0, best.at[0]).join('\n').trim()
-  if (pre) out.push({ id: 'p0', kind: 'overview', name: '머리말', text: pre, head: '' })
+  if (pre) out.push({ id: 'p0', kind: 'overview', name: '머리말', text: pre, head: '', above: '' })
+  // 내용 없이 제목만 있는 줄은 다음 제목 위에 붙여 두어 잃어버리지 않는다
+  let bare: string[] = []
   best.at.forEach((s, k) => {
     const body = lines.slice(s + 1, best!.at[k + 1] ?? lines.length).join('\n').replace(/^\s*\n|\s+$/g, '')
     const name = nameOfTitle(lines[s].trim())
-    if (body) out.push({ id: `p${out.length}`, kind: kindOfTitle(name), name, text: body, head: lines[s] })
+    if (body) out.push({ id: `p${out.length}`, kind: kindOfTitle(name), name, text: body, head: lines[s], above: [...bare, lines[s]].join('\n') })
+    bare = body ? [] : [...bare, lines[s]]
   })
+  const last = out[out.length - 1]
+  if (bare.length && last) last.text += `\n${bare.join('\n')}`
   return out
 }
 
@@ -76,18 +81,19 @@ export function splitPlaces(raw: string): Place[] {
   // 이름이 두 개도 맞지 않으면 데이커 화면을 복사한 글이 아니다
   if (new Set(marks.map((m) => m.kind)).size < 2) return splitFree(text)
   const out: Place[] = []
-  if (marks[0].at > 0 && !sawTop) {
-    const pre = lines.slice(0, marks[0].at).join('\n').trim()
-    if (pre) out.push({ id: 'p0', kind: 'top', name: '상단 요약', text: pre })
-  }
+  const pre = lines.slice(0, marks[0].at).join('\n').trim()
+  // "대회 기간" 위에 메뉴 이름이 줄지어 있으면 화면을 통째로 복사한 것이다. 메뉴는 공고가 아니므로 버린다.
+  const menu = sawTop && lines.slice(0, marks[0].at).filter((l) => HEADS.some(([re]) => re.test(l.trim()))).length > 2
+  if (pre && !sawTop) out.push({ id: 'p0', kind: 'top', name: '상단 요약', text: pre, above: '' })
+  let bare: string[] = pre && sawTop && !menu ? [pre] : []
   marks.forEach((m, k) => {
-    const end = marks[k + 1]?.at ?? lines.length
-    const from = m.kind === 'top' ? m.at : m.at + 1
-    const body = lines.slice(from, end).join('\n').trim()
-    if (!body) return
-    const same = out.find((p) => p.kind === m.kind && p.kind !== 'etc')
-    if (same) same.text += '\n' + body
-    else out.push({ id: `p${out.length}`, kind: m.kind, name: m.name, text: body })
+    const end = marks[k + 1]?.at ?? lines.length, top = m.kind === 'top'
+    const body = lines.slice(top ? m.at : m.at + 1, end).join('\n').trim(), own = top ? [] : [lines[m.at]]
+    if (!body) { bare.push(...own); return }
+    const same = out.find((p) => p.kind === m.kind && p.kind !== 'etc'), above = [...bare, ...own].join('\n')
+    bare = []
+    if (same) same.text += `\n${above}\n${body}`
+    else out.push({ id: `p${out.length}`, kind: m.kind, name: m.name, text: body, above })
   })
   return out
 }
@@ -188,8 +194,15 @@ export function sentencesOf(l: Line): { text: string; start: number; end: number
   return out
 }
 
+/** 줄이 든 구역의 이름. "1)"을 제목으로 잡은 구역이나 머리말 안에 "바. 시상 규모" 같은 바깥 제목이 있으면 그 제목이 구역의 이름이다. */
+export function topOf(place: Place, line: Line): string {
+  // 제목으로 읽지 못한 "마) 상금 (세금 포함)" 같은 줄을 지나왔으면 앞 제목의 구역이 아니다
+  const head = place.text.slice(0, line.end).split('\n').findLast((t) => /^\s*[가-하][.)]\s*\S/.test(t))?.trim()
+  const mine = head && (line.path.includes(head) || (line.heading && line.text.trim() === head))
+  return mine && (/^(?:머리말|붙여 넣은 글)$/.test(place.name) || /^\s*\d{1,2}\)/.test(place.head ?? '')) ? head : place.name
+}
 /** 이 줄을 화면에서 가리키는 이름: "규칙/가이드라인 › 4. 최종 발표자료" */
 export function whereOf(place: Place, line: Line): string {
-  const tail = line.item ?? line.path[line.path.length - 1]
-  return tail && tail !== place.name ? `${place.name} › ${tail}` : place.name
+  const tail = line.item ?? line.path[line.path.length - 1], top = topOf(place, line)
+  return tail && tail !== top ? `${top} › ${tail}` : top
 }

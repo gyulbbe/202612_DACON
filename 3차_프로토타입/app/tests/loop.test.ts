@@ -61,8 +61,14 @@ describe('찾기 → 정하기 → 맞추기 → 다시 확인', () => {
     const r = open()
     const edits = pickValue(r, r.findings[0], '1월 23일')
     expect(edits.map((e) => e.lineAfter)).toEqual(['1/25 10:00 ~ 1/23 10:00'])
-    const again = read(applyEdits(r.places, edits)).findings
-    expect(again.map((f) => f.title)).toContain('발표 자료 제출 기간')
+    const again = read(applyEdits(r.places, edits)), f = again.findings.find((x) => x.title === '발표 자료 제출 기간')!, on = (d: number) => ({ t: 'when' as const, m: 1, d, hh: 10, mm: 0 })
+    // 끝은 그대로 두고 시작을 새로 적으면 기간이 바로 선다
+    const fixed = editsFor(again.places, again.facts, f, { type: 'value', value: { t: 'range', from: on(21), to: on(23) } })
+    expect(fixed.map((e) => e.lineAfter)).toEqual(['1/21 10:00 ~ 1/23 10:00'])
+    expect(read(applyEdits(again.places, fixed)).findings.map((x) => x.title)).not.toContain(f.title)
+    // 시각이 없던 줄이라도 시각까지 적으면 공지와 같게 줄에도 넣는다
+    const bare = read(splitPlaces('상세 일정\n발표 자료 제출\n2027. 1. 25.(월) ~ 1. 23.(토)')), b = bare.findings.find((x) => x.check === '순서')!
+    expect(editsFor(bare.places, bare.facts, b, { type: 'value', value: { t: 'range', from: { t: 'when', m: 1, d: 21, hh: 9, mm: 0 }, to: { t: 'when', m: 1, d: 23 } } }).map((e) => e.lineAfter)).toEqual(['2027. 1. 21.(목) 09:00 ~ 1. 23.(토)'])
   })
   it('평가 비율 칸은 칸 모양 그대로 다시 쓴다', () => {
     const r = open()
@@ -82,6 +88,9 @@ describe('찾기 → 정하기 → 맞추기 → 다시 확인', () => {
     const like = open().findings[0].options[0].value!
     expect(parseLike('1월 28일 오후 6시', like)).toMatchObject({ m: 1, d: 28, hh: 18 })
     expect(parseLike('미정', like)).toBeNull()
+    // 파일 형식은 하나만 읽고, 적은 확장자를 그대로 둔다
+    const file = (t: string) => { const v = parseLike(t, { t: 'format', name: 'PDF' }); return v?.t === 'format' ? v.name : null }
+    expect(['한글', '워드(DOCX)', 'HWPX', 'PDF와 한글', 'HWP 또는 HWPX', '메일'].map(file)).toEqual(['HWP', 'DOCX', 'HWPX', null, null, null])
   })
 })
 

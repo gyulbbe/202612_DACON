@@ -10,6 +10,8 @@ export interface Place {
   text: string
   /** 자유 형식 글에서 이 자리의 제목으로 쓰인 줄 그대로. 고친 글을 내보낼 때 다시 쓴다. */
   head?: string
+  /** 원래 글에서 이 자리 위에 있던 줄(제목, 대회 이름과 문의처 같은 앞글). 비교에는 쓰지 않고, 고친 글을 내보낼 때만 되살린다. */
+  above?: string
 }
 
 export interface Span {

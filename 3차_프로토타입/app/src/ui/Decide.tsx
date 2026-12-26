@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Dispatch, ReactNode } from 'react'
 import type { Action, Desk, Judged, Made, View } from '../state/desk.ts'
-import { saysSame } from '../state/desk.ts'
-import type { Finding, Value } from '../engine/types.ts'
-import { anchorFor, editsFor, parseLike } from '../engine/apply.ts'
+import { isTurned, saysSame } from '../state/desk.ts'
+import type { Finding, Value, When } from '../engine/types.ts'
+import { anchorFor, editsFor, formatsIn, parseLike } from '../engine/apply.ts'
 import { BANK } from '../engine/bank.ts'
 import { toLines, whereOf } from '../engine/segment.ts'
-import { sameValue, show } from '../engine/values.ts'
+import { yearResolver } from '../engine/compare.ts'
+import { sameValue, show, whenKey } from '../engine/values.ts'
 import { Diff } from './Diff.tsx'
 import { Button, Glyph, Tag } from './parts.tsx'
 import { cx, flat, markOf } from './util.ts'
@@ -48,7 +49,7 @@ export function Decide({ desk, view, active, setActive, dispatch, onFix, asking,
     <ul className="divide-y divide-line-100 overflow-hidden rounded-lg border border-line-200 bg-white">
       {fs.map((f) => (
         <li key={f.id}>
-          <Row f={f} made={desk.made[f.id]} half={view.half.includes(f.id)} open={active === f.id} posts={linked(f.id)} onClick={() => setActive(active === f.id ? undefined : f.id)} />
+          <Row f={f} names={view.ends[f.id]?.at.map((w, i) => `${i ? '시작' : '끝'} ${show(w, view.year)}`)} made={view.edits.find((e) => e.finding.id === f.id)?.made ?? desk.made[f.id]} half={view.half.includes(f.id)} open={active === f.id} posts={linked(f.id)} onClick={() => setActive(active === f.id ? undefined : f.id)} />
           {active === f.id && <Card key={f.id} f={f} desk={desk} view={view} dispatch={dispatch} onNext={next} last={!order.some((x) => x.id !== f.id && !desk.made[x.id])} onFix={onFix} />}
         </li>
       ))}
@@ -125,9 +126,9 @@ function Group({ title, n, note, children }: { title: string; n: number; note?: 
   )
 }
 
-function Row({ f, made, half, open, posts, onClick }: { f: Finding; made?: Made; half: boolean; open: boolean; posts: number; onClick: () => void }) {
+function Row({ f, names = f.options.map((o) => o.label), made, half, open, posts, onClick }: { f: Finding; names?: string[]; made?: Made; half: boolean; open: boolean; posts: number; onClick: () => void }) {
   const later = made?.d.type === 'later'
-  const said = made && !later ? made.label : f.kind === 'conflict' ? f.options.map((o) => o.label).join(' ↔ ') : f.question
+  const said = made && !later ? made.label : f.kind === 'conflict' ? names.join(' ↔ ') : f.question
   return (
     <button type="button" aria-expanded={open} onClick={onClick} className={cx('flex w-full scroll-mt-4 items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-paper-50', open && 'bg-paper-50')}>
       <Glyph kind={markOf(f, half ? undefined : made)} className="mt-0.5" />
@@ -179,7 +180,7 @@ function Card({ f, desk, view, dispatch, onNext, last, onFix }: { f: Finding; de
           <p className="mt-0.5">{p.answer!.text}</p>
         </div>
       ))}
-      {f.kind === 'conflict' && f.source === 'ai' && !f.options.some((o) => o.value) ? <Lines f={f} desk={desk} dispatch={dispatch} /> : f.kind === 'conflict' && !f.options.some((o) => o.value) ? <ByHand f={f} /> : f.kind === 'conflict' ? <Values f={f} desk={desk} view={view} dispatch={dispatch} answer={answered[0]?.answer?.text} /> : <Sentences f={f} desk={desk} view={view} dispatch={dispatch} />}
+      {f.kind === 'conflict' && f.source === 'ai' && !f.options.some((o) => o.value) ? <Lines f={f} desk={desk} dispatch={dispatch} /> : f.kind === 'conflict' && !f.options.some((o) => o.value) ? <ByHand f={f} /> : isTurned(f) ? <Ends f={f} desk={desk} view={view} dispatch={dispatch} /> : f.kind === 'conflict' ? <Values f={f} desk={desk} view={view} dispatch={dispatch} answer={answered[0]?.answer?.text} /> : <Sentences f={f} desk={desk} view={view} dispatch={dispatch} />}
       {mine && mine.edits.length === 0 && made?.d.type === 'value' && f.check === '금액' && <p className="mt-3 text-sm text-ink-700">총상금은 그대로 둡니다. 상마다 적힌 금액 가운데 틀린 줄을 원문의 <b>직접 고치기</b>로 고쳐 주세요.</p>}
       {mine && mine.edits.length > 0 && (
         <div className="mt-4">
@@ -262,13 +263,66 @@ function Lines({ f, desk, dispatch }: { f: Finding; desk: Desk; dispatch: Dispat
   )
 }
 
+/** 시작이 끝보다 늦은 기간: 맞는 쪽을 고르고 다른 쪽은 새로 적는다. 고른 값을 다른 쪽에도 넣으면 시작과 끝이 같은 기간이 된다. */
+function Ends({ f, desk, view, dispatch }: { f: Finding; desk: Desk; view: View; dispatch: Dispatch<Action> }) {
+  // 후보는 끝, 시작의 차례다. 다른 항목에서 이미 고치는 쪽은 고쳐질 값을 보이고, 그쪽은 다시 묻지 않는다.
+  const yr = yearResolver(desk.places, []), dated = (v: Value) => ({ ...(v as When), y: yr(v) }), [end0, start0] = f.options.map((o) => dated(o.value!)), { at: [end, start], set: [set0, set1] } = view.ends[f.id]
+  const only = set0 === set1 ? undefined : set0 ? '끝' : '시작'
+  // 시작과 끝의 해가 다르면 해까지 보인다. 그러지 않으면 1월 11일이 왜 1월 22일보다 늦다는지 알 수 없다.
+  const split = end.y !== start.y, full = (w: When) => `${split && w.y ? `${w.y}년 ` : ''}${show(w, view.year)}`
+  const at = (w: When) => whenKey(w, view.year), say = (v: Value) => (v.t === 'range' ? `${full(v.from)} ~ ${full(v.to)}` : v.t === 'when' ? full(v) : show(v, view.year))
+  const made = desk.made[f.id], cur = made?.d.type === 'value' && made.d.value.t === 'range' ? made.d.value : undefined
+  const [picked, setPicked] = useState(cur && (at(cur.to) === at(end0) ? '끝' : '시작')), keep = only ?? picked, byEnd = keep === '끝'
+  const [typed, setTyped] = useState(cur ? say(byEnd ? cur.from : cur.to) : '')
+  // 시각을 빼고 적으면 고치기 전 시각을 그대로 둔다
+  const old = byEnd ? start : end, read = typed ? (parseLike(typed, end) as When | null) : null, other = read && dated(read.hh === undefined ? { ...read, hh: old.hh, mm: old.mm } : read)
+  // 해 없이 적은 날짜는 두는 쪽과 바로 서는 해로 읽는다
+  if (split && read && other && read.y === undefined) { const fits = (y?: number) => (byEnd ? at({ ...other, y }) < at(end) : at({ ...other, y }) > at(start)); other.y = [other.y, end.y, start.y].find(fits) ?? other.y }
+  const range = other && { t: 'range' as const, from: byEnd ? other : start, to: byEnd ? end : other }, own = range && at(range.from) < at(range.to) ? range : null
+  // 그대로 두는 쪽은 공고에 적힌 값으로 적어 둔다. 고쳐질 값으로 적으면 같은 글자를 두 항목이 고치게 된다.
+  const set = () => own && dispatch({ type: 'decide', id: f.id, made: { d: { type: 'value', value: byEnd ? { ...own, to: end0 } : { ...own, from: start0 } }, label: say(own) } })
+  const same = cur && own && at(byEnd ? cur.from : cur.to) === at(byEnd ? own.from : own.to)
+  return (
+    <fieldset className="mt-3 min-w-0">
+      <legend className="mb-2 text-sm font-semibold">어느 쪽이 맞나요?</legend>
+      <div className="space-y-2">
+        {[end, start].map((v, i) => { const name = i ? '시작' : '끝'; return (only ?? name) === name && (
+          <label key={name} className={cx('flex cursor-pointer gap-3 rounded-md border bg-white px-3.5 py-3 transition-colors', keep === name ? 'border-pick-600 ring-1 ring-pick-600' : 'border-line-200 hover:border-ink-400')}>
+            <input type="radio" name={f.id} checked={keep === name} onChange={() => { setPicked(name); setTyped(''); if (made) dispatch({ type: 'undo', id: f.id }) }} className="mt-1.5 size-4 shrink-0 accent-pick-600" />
+            <span className="min-w-0 flex-1"><span className="block text-lg leading-7 font-bold tabular-nums">{name} {say(v)}</span><span className="block text-xs text-ink-500">{only ? '앞에서 정한 값입니다. ' : '이 값은 두고 '}{i ? '끝을' : '시작을'} 고칩니다.</span></span>
+            <Key n={i + 1} />
+          </label>
+        ) })}
+        {keep && (
+          <div className={cx('rounded-md border bg-white px-3.5 py-3', same ? 'border-pick-600 ring-1 ring-pick-600' : 'border-line-200')}>
+            <label className="text-sm font-semibold" htmlFor={`own-${f.id}`}>{byEnd ? '시작을' : '끝을'} 언제로 고칠까요?</label>
+            <div className="mt-1.5 flex gap-2">
+              <input id={`own-${f.id}`} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={`예: ${hint(end, view.year)}`}
+                onKeyDown={(e) => { if (e.key === 'Enter') set() }} aria-invalid={Boolean(typed && !own)} aria-describedby={`own-${f.id}-msg`} className="h-10 min-w-0 flex-1 rounded-md border border-line-300 px-3 text-sm focus:border-pick-600" />
+              <Button disabled={!own} onClick={set}>이 값으로 정하기</Button>
+            </div>
+            <p id={`own-${f.id}-msg`} className={cx('mt-1 text-xs', typed && !own ? 'text-find-700' : 'text-ink-500')}>
+              {!typed ? '' : !range ? `날짜로 읽을 수 없습니다. ${hint(end, view.year)}처럼 적어 주세요.` : !own ? (byEnd ? `시작은 ${say(end)}보다 앞이어야 합니다.` : `끝은 ${say(start)}보다 뒤여야 합니다.`) : same ? `${say(own)}(으)로 정했습니다.` : `${say(own)}(으)로 읽었습니다.`}
+            </p>
+          </div>
+        )}
+      </div>
+    </fieldset>
+  )
+}
+
 /** 어긋난 값 가운데 고르기 */
 function Values({ f, desk, view, dispatch, answer }: { f: Finding; desk: Desk; view: View; dispatch: Dispatch<Action>; answer?: string }) {
   const made = desk.made[f.id]
   const cur = made?.d.type === 'value' ? made.d.value : undefined
   const like = f.options.find((o) => o.value)?.value
   const [typed, setTyped] = useState('')
-  const own = like && typed ? parseLike(typed, like) : null
+  // "PDF 또는 HWP"의 뒤쪽을 말없이 버리지 않는다
+  const two = like?.t === 'format' && formatsIn(typed).length > 1
+  // 시각을 빼고 적으면 후보에 적힌 시각을 그대로 쓴다. 후보의 시각이 서로 다르면 시각까지 적게 한다.
+  const read = like && typed ? parseLike(typed, like) : null, times = f.options.flatMap(({ value: v }) => (v?.t === 'when' && v.hh !== undefined ? [v] : []))
+  const late = read?.t === 'when' && read.hh === undefined && times.some((t) => t.hh !== times[0].hh || (t.mm ?? 0) !== (times[0].mm ?? 0))
+  const own = late ? null : read?.t === 'when' && read.hh === undefined && times.length ? { ...read, hh: times[0].hh, mm: times[0].mm } : read
   const isOwn = cur && !f.options.some((o) => o.value && same(o.value, cur, view.year))
   const pick = (value: Value, label: string) => dispatch({ type: 'decide', id: f.id, made: { d: { type: 'value', value }, label } })
   return (
@@ -312,7 +366,7 @@ function Values({ f, desk, view, dispatch, answer }: { f: Finding; desk: Desk; v
               <Button disabled={!own} onClick={() => own && pick(own, show(own, view.year))}>이 값으로 정하기</Button>
             </div>
             <p id={`own-${f.id}-msg`} className={cx('mt-1 text-xs', typed && !own ? 'text-find-700' : 'text-ink-500')}>
-              {typed && !own ? `${kindName(like)}로 읽을 수 없습니다. ${hint(like, view.year)}처럼 적어 주세요.` : own ? `${show(own, view.year)}(으)로 읽었습니다.` : isOwn ? `${made!.label}(으)로 정했습니다.` : ''}
+              {two ? '형식은 하나만 정할 수 있습니다. 둘 다 받으면 원문의 "직접 고치기"로 적어 주세요.' : late ? `시각도 서로 다릅니다. ${hint(like!, view.year)}처럼 시각까지 적어 주세요.` : typed && !own ? `${kindName(like)}로 읽을 수 없습니다. ${hint(like, view.year)}처럼 적어 주세요.` : own ? `${show(own, view.year)}(으)로 읽었습니다.` : isOwn ? `${made!.label}(으)로 정했습니다.` : ''}
             </p>
           </div>
         )}

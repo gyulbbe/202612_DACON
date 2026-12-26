@@ -54,6 +54,8 @@ describe('고친 버그가 되살아나지 않는다', () => {
     const pick = (s: string) => editsFor(r.places, r.facts, f, { type: 'value', value: f.options.find((o) => o.label.includes(s))!.value! }).map((e) => e.lineAfter)
     expect(pick('5')[0]).toContain('2~5명')
     expect(pick('4')[0]).toContain('최대 4명')
+    const g = open('참가 규칙\n팀 구성: 2인 이상 5인 이하\n유의 사항\n팀원은 최대 4명까지 등록할 수 있습니다.'), h = g.findings.find((x) => x.title === '팀 인원')!
+    expect(editsFor(g.places, g.facts, h, { type: 'value', value: h.options.find((o) => o.label.startsWith('4'))!.value! }).map((e) => e.lineAfter)).toEqual(['팀 구성: 2인 이상 4인 이하'])
   })
 })
 

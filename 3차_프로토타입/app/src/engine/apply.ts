@@ -4,8 +4,9 @@ import { readRatioBlock, readMix, renameRatio, renderRatio, renderWeights } from
 import { listSpan, listText } from './items.ts'
 import { josa } from './josa.ts'
 import { nameOf } from './label.ts'
-import { sentencesOf, toLines, whereOf } from './segment.ts'
-import { dayOf, findValues, renderLike, sameValue, show } from './values.ts'
+import { fitTerm, TERM } from './named.ts'
+import { sentencesOf, toLines, topOf, whereOf } from './segment.ts'
+import { dayOf, findFormats, findValues, renderLike, sameValue, show } from './values.ts'
 
 /** 사람이 내린 결정. 무엇이 맞는지는 언제나 사람이 정한다. */
 export type Decision =
@@ -22,6 +23,8 @@ export interface Edit {
   place: string
   start: number
   end: number
+  /** 줄 안에서 바꾼 글자가 시작하는 위치 */
+  at?: number
   before: string
   after: string
   /** 바꾸면 함께 사라지는 값처럼, 사람이 문구를 확인해야 하는 까닭 */
@@ -34,14 +37,24 @@ export interface Edit {
   where: string
 }
 
+/** 줄 안에서 바꾼 글자가 시작하는 위치. 적어 두지 않았으면 글에서 찾는다. */
+export const spotOf = (e: Edit) => (e.at !== undefined && e.lineBefore.startsWith(e.before, e.at) ? e.at : e.lineBefore.indexOf(e.before))
+
 function lineAt(place: Place, at: number): Line {
   const ls = toLines(place)
   return ls.find((l) => l.start <= at && at <= l.end) ?? ls[ls.length - 1]
 }
 
+const PAIRS = ['이/가', '을/를', '은/는', '과/와', '으로/로'] as const
 function makeEdit(places: Place[], findingId: string, span: Span, after: string): Edit {
   const p = places.find((x) => x.id === span.place)!
   const line = lineAt(p, span.start)
+  // 바꾼 말의 받침이 달라지면 바로 뒤의 조사도 맞춘다: "오후 6시가" → "자정이"
+  const tail = /^(으로|로|[이가을를은는과와])(?=[\s,.]|$)/.exec(p.text.slice(span.end))?.[1], pair = tail && PAIRS.find((x) => x.split('/').includes(tail))
+  if (tail && pair && after.trim()) {
+    const fit = (t: string) => { const w = t.replace(/\s*\([^)]*\)\s*$/, ''); return josa(w, pair).slice(w.length) }
+    if (fit(p.text.slice(span.start, span.end)) === tail && fit(after) !== tail) { after += fit(after); span = { ...span, end: span.end + tail.length } }
+  }
   // 비율 칸처럼 여러 줄을 한꺼번에 바꾸는 경우에는 바뀌는 줄 전체를 보여 준다
   const from = line.start, to = Math.max(line.end, span.end)
   const whole = p.text.slice(from, to), s = span.start - from, e = span.end - from
@@ -49,7 +62,7 @@ function makeEdit(places: Place[], findingId: string, span: Span, after: string)
   const item = p.kind === 'ratio' ? readRatioBlock(p).find((x) => x.span.start <= span.start && span.start < x.span.end) : undefined
   return {
     id: `${findingId}:${span.place}:${span.start}`, findingId, place: span.place, start: span.start, end: span.end,
-    before: whole.slice(s, e), after, lineBefore: whole, lineAfter: whole.slice(0, s) + after + whole.slice(e), where: item ? `${p.name} › ${item.name}` : whereOf(p, line),
+    before: whole.slice(s, e), after, at: s, lineBefore: whole, lineAfter: whole.slice(0, s) + after + whole.slice(e), where: item ? `${p.name} › ${item.name}` : whereOf(p, line),
   }
 }
 
@@ -65,6 +78,12 @@ function fitNum(cur: Value, next: Value): Value {
     if (cur.bound === 'min') return { ...next, hi: undefined }
   }
   return next
+}
+
+/** "4/30 14:00 ~ 4/30 14:00"의 뒤쪽 날짜. 결과 발표처럼 끝을 사실로 세지 않는 일정에서도 찾는다. */
+function endOf(places: Place[], { span, line }: Fact): Pick<Fact, 'span' | 'raw' | 'value'> | undefined {
+  const t = places.find((p) => p.id === span.place)!.text.slice(span.end, line.end), at = /^\s*[~∼～–-]\s*/.exec(t)?.[0].length, v = at === undefined ? undefined : findValues(t.slice(at))[0]
+  return at !== undefined && v?.value.t === 'when' && !v.start ? { raw: v.raw, value: v.value, span: { place: span.place, start: span.end + at, end: span.end + at + v.end } } : undefined
 }
 
 /** 정한 값과 다른 곳을 모두 찾아, 적힌 모양 그대로 값만 바꾼 수정안을 만든다. */
@@ -84,11 +103,19 @@ export function editsForValue(places: Place[], facts: Fact[], finding: Finding, 
       const part = value.t === 'range' ? (f.role === 'end' ? value.to : value.from) : value
       const target = part.t === 'when' ? { ...part, y: yr(part) } : part
       const cur = f.value.t === 'when' ? { ...f.value, y: yr(f.value) } : f.value
+      // 공고의 후보 어디에도 없던 시각을 직접 적었으면 줄에도 적는다. 공지에만 시각이 있고 공고에는 없으면 또 어긋난다.
+      const timed = cur.t === 'when' && target.t === 'when' && cur.hh === undefined && target.hh !== undefined && (value.t === 'range' || !finding.options.some((x) => x.value?.t === 'when' && x.value.hh !== undefined))
       // 요일 검사는 날짜가 같아도 요일 글자를 고쳐야 한다
-      if (finding.check !== '요일' && sameValue(cur, target, yr(f.value))) continue
-      const after = renderLike(f.raw, fitNum(cur, target), yr(target))
+      if (finding.check !== '요일' && sameValue(cur, target, yr(f.value)) && !timed) continue
+      const said = renderLike(f.raw, fitNum(cur, target), yr(target))
+      // "PDF 또는 HWP 중 택1하여 제출"을 하나로 정하면 "PDF로 제출"이 된다
+      const files = finding.id.startsWith('t-files-'), next = files ? places.find((x) => x.id === f.span.place)!.text.slice(f.span.end) : ''
+      const kept = files && target.t === 'format' ? (new RegExp(`${target.name}X?[)）]?${TERM}(?=.)`, 'is').exec(f.raw)?.[1] ?? '').replace(/^ ?파일/, (x) => (/^ ?파일/.test(next) ? '' : x)) : ''
+      const like = said + kept + (files && /(?:하여|해서?|골라서?)$/.test(f.raw) ? josa(said, '으로/로').slice(said.length) : '')
+      const after = timed && !findValues(like).some((x) => x.value.t === 'when' && x.value.hh !== undefined) ? `${like} ${[target.hh!, target.mm ?? 0].map((n) => String(n).padStart(2, '0')).join(':')}` : like
       if (after === f.raw) continue
-      out.push(makeEdit(places, finding.id, f.span, after))
+      const [to, eat] = files && target.t === 'text' && cur.t === 'format' ? fitTerm(after, cur.name, next) : [after, 0]
+      out.push(makeEdit(places, finding.id, { ...f.span, end: f.span.end + eat }, to))
       // 요일이 맞다고 보고 날짜를 옮기면, 같은 일정 항목에 적힌 그 날짜도 함께 옮긴다
       if (finding.check === '요일' && cur.t === 'when' && target.t === 'when' && f.line.item && dayOf(target, yr(target)) !== dayOf(cur, yr(cur))) for (const g of facts) {
         const at = `${g.span.place}:${g.span.start}`
@@ -99,11 +126,12 @@ export function editsForValue(places: Place[], facts: Fact[], finding: Finding, 
       }
       // "10/28 13:00 ~ 10/28 18:00"처럼 하루에 끝나는 일정은 날을 옮길 때 시작과 끝을 함께 옮긴다
       if (f.value.t !== 'when' || target.t !== 'when' || !f.role || finding.check === '순서') continue
-      const from = cur as When, mate = facts.find((g) => g.value.t === 'when' && g.role && g.role !== f.role && g.span.place === f.span.place && g.line.n === f.line.n && Math.abs(g.span.start - f.span.start) < 60)
+      const from = cur as When, mate = facts.find((g) => g.value.t === 'when' && g.role && g.role !== f.role && g.span.place === f.span.place && g.line.n === f.line.n && Math.abs(g.span.start - f.span.start) < 60) ?? (f.role === 'start' ? endOf(places, f) : undefined)
       if (!mate || !/\d\s*[월./-]\s*\d/.test(mate.raw) || finding.options.some((x) => x.facts.some((y) => y.span.place === mate.span.place && y.span.start === mate.span.start))) continue
-      const w = { ...(mate.value as When), y: yr(mate.value) }
-      if (dayOf(w, w.y) !== dayOf(from, yr(from)) || dayOf(target, yr(target)) === dayOf(from, yr(from))) continue
-      const moved = renderLike(mate.raw, { ...w, y: target.y, m: target.m, d: target.d }, yr(target))
+      const w = { ...(mate.value as When), y: yr(mate.value) }, once = w.hh === from.hh && (w.mm ?? 0) === (from.mm ?? 0)
+      if (dayOf(w, w.y) !== dayOf(from, yr(from)) || (!once && dayOf(target, yr(target)) === dayOf(from, yr(from)))) continue
+      // 시작과 끝이 같은 한때면 시각도 함께 옮긴다
+      const moved = renderLike(mate.raw, { ...w, y: target.y, m: target.m, d: target.d, ...(once && target.hh !== undefined ? { hh: target.hh, mm: target.mm } : {}) }, yr(target))
       if (moved !== mate.raw) { seen.add(`${mate.span.place}:${mate.span.start}`); out.push(makeEdit(places, finding.id, mate.span, moved)) }
     }
   return joined(places, out)
@@ -169,7 +197,14 @@ function editsForMix(places: Place[], finding: Finding, mix: Mix): Edit[] {
   for (const o of finding.options) for (const f of o.facts) {
     const it = items.find((i) => i.body.start === f.span.start && f.span.place === block?.id)
     const name = it && renameRatio(it, mix)
-    if (it && name) out.push(makeEdit(places, finding.id, { place: it.span.place, start: it.line.start, end: it.line.end }, name))
+    if (!it || !name) continue
+    out.push(makeEdit(places, finding.id, { place: it.span.place, start: it.line.start, end: it.line.end }, name))
+    // 상세 일정에 적힌 같은 이름과 그 설명도 함께 고친다
+    for (const p of places) if (p !== block) for (const l of toLines(p)) {
+      if (l.item !== it.name || out.some((e) => e.place === p.id && e.start < l.end && l.start < e.end)) continue
+      const to = renameRatio({ ...it, name: l.text }, mix)
+      if (to) out.push(makeEdit(places, finding.id, { place: p.id, start: l.start, end: l.end }, to))
+    }
   }
   return out
 }
@@ -214,9 +249,11 @@ export function anchorFor(places: Place[], finding: Finding): { place: Place; li
     while (ls[i].cells && ls[i + 1]?.cells) i++
     return { place: p, line: ls[i], near: true }
   }
-  const p = places.find((x) => x.kind === 'rules') ?? places.find((x) => x.kind === 'overview') ?? places.find((x) => PROSE.has(x.kind)) ?? places[places.length - 1]
-  const ls = toLines(p).filter((l) => l.text.trim())
-  return { place: p, line: ls[ls.length - 1], near: false }
+  const p = places.find((x) => x.kind === 'rules') ?? places.find((x) => x.kind === 'overview' && !toLines(x).findLast((l) => l.text.trim())?.heading) ?? places.find((x) => x.kind === 'overview') ?? places.find((x) => PROSE.has(x.kind)) ?? places[places.length - 1]
+  const ls = toLines(p).filter((l) => l.text.trim()), last = ls[ls.length - 1]
+  // "8. 문의: …"로 끝나는 공고문에서는 문의처 앞에 넣는다
+  const tail = ls.length > 1 && /^\s*(?:\d{1,2}[.)]|[■□◆◇▶●○◎※☎]|[가-하][.)])?\s*(?:문의|연락)\s*(?:처|사항|전화)?\s*[:：]/.test(last.text)
+  return { place: p, line: tail ? ls[ls.length - 2] : last, near: false }
 }
 
 /** 빠진 내용을 정했을 때: 정한 문장을 공고에 넣는 수정안 */
@@ -224,7 +261,7 @@ export function editForSentence(places: Place[], finding: Finding, text: string)
   const { place, line, near } = anchorFor(places, finding)
   return {
     id: `${finding.id}:add`, findingId: finding.id, place: place.id, start: line.end, end: line.end,
-    before: '', after: `\n${text}`, lineBefore: line.text, lineAfter: `${line.text}\n${text}`, where: near ? whereOf(place, line) : `${place.name} 맨 아래`,
+    before: '', after: `\n${text}`, lineBefore: line.text, lineAfter: `${line.text}\n${text}`, where: near ? whereOf(place, line) : `${topOf(place, line)} 맨 아래`,
   }
 }
 
@@ -300,28 +337,58 @@ export function restOf(places: Place[], mentions: Mention[], facts: Fact[], find
 export function rewrite(places: Place[], e: Edit, line: string): Edit {
   const p = places.find((x) => x.id === e.place)!
   const from = lineAt(p, e.start).start, to = from + e.lineBefore.length
-  return { ...e, start: from, end: to, before: e.lineBefore, after: line, lineAfter: line, note: lostIn(e.lineAfter, line) }
+  return { ...e, at: 0, start: from, end: to, before: e.lineBefore, after: line, lineAfter: line, note: lostIn(e.lineAfter, line) }
 }
 
-export function applyEdits(places: Place[], edits: Edit[]): Place[] {
-  return places.map((p) => {
-    const mine = edits.filter((e) => e.place === p.id).sort((a, b) => b.start - a.start || b.end - a.end)
-    let text = p.text
-    let guard = Infinity
-    for (const e of mine) {
-      if (e.end > guard) continue
-      text = text.slice(0, e.start) + e.after + text.slice(e.end)
-      guard = e.start
-    }
-    return { ...p, text }
+/** 한 구역에 실제로 넣는 수정을 뒤의 것부터. 같은 글자를 겹쳐 고친 것은 하나만 넣는다. */
+export function putIn(edits: Edit[], place: string): Edit[] {
+  const mine = edits.map((e, i) => ({ e, i })).filter((x) => x.e.place === place).sort((a, b) => b.e.start - a.e.start || b.e.end - a.e.end), out: Edit[] = []
+  for (const { e } of mine) if (!out.length || e.end <= out[out.length - 1].start) out.push(e)
+  return out
+}
+/**
+ * 반영한 뒤 그 줄이 실제로 어떻게 되었는지 적는다. 한 줄을 두 항목이 함께 고치면 어느 한쪽의 lineAfter도 고친 공고에 없는 글이 된다.
+ * after는 before에 edits를 모두 넣은 공고다.
+ */
+export function settleLines(before: Place[], after: Place[], edits: Edit[]): Edit[] {
+  return edits.map((e) => {
+    if (e.start === e.end) return e
+    const p = before.find((x) => x.id === e.place)!, l = lineAt(p, e.start), done = putIn(edits, p.id)
+    const to = (n: number) => done.filter((x) => x.start < n).reduce((sum, x) => sum + x.after.length - (x.end - x.start), n)
+    return { ...e, lineAfter: after.find((x) => x.id === e.place)!.text.slice(to(l.start), to(Math.max(l.end, e.end))) }
   })
 }
 
+/** 원문을 직접 고쳐 달라진 곳. 줄 수가 그대로면 줄마다 나눈다. */
+export function handEdits(place: Place, next: string): Edit[] {
+  const a = place.text.split('\n'), b = next.split('\n'), whole = a.length !== b.length
+  let at = 0
+  return (whole ? [place.text] : a).flatMap((old, i) => {
+    const now = whole ? next : b[i], from = at
+    let s = 0, z = 0
+    at += old.length + 1
+    if (old === now) return []
+    while (s < old.length && s < now.length && old[s] === now[s]) s++
+    while (z < old.length - s && z < now.length - s && old.at(-1 - z) === now.at(-1 - z)) z++
+    return [{ id: '', findingId: '', place: place.id, start: from + s, end: from + old.length - z, before: old.slice(s, old.length - z), after: now.slice(s, now.length - z), lineBefore: old, lineAfter: now, where: '' }]
+  })
+}
+
+export function applyEdits(places: Place[], edits: Edit[]): Place[] {
+  return places.map((p) => ({ ...p, text: putIn(edits, p.id).reduce((t, e) => t.slice(0, e.start) + e.after + t.slice(e.end), p.text) }))
+}
+
+/** 직접 적은 글에 담긴 파일 형식들. "한글"이나 "워드"라고만 적어도 읽고, DOCX처럼 적은 확장자는 그대로 둔다. */
+export function formatsIn(text: string): string[] {
+  const all = findFormats(text.replace(/(한글|워드|엑셀)(?!\s*(?:파일|[(（]))/g, '$1 파일')).map(({ raw, value }) => ({ raw, base: value.t === 'format' ? value.name : '', ext: /HWPX|DOCX|PPTX|XLSX?/i.exec(raw)?.[0].toUpperCase() }))
+  return [...new Set(all.filter((x) => x.ext || /[A-Za-z]/.test(x.raw) || !all.some((y) => y.base === x.base && y.ext)).map((x) => x.ext ?? x.base))]
+}
 /** 직접 입력한 글에서 같은 종류의 값을 읽는다. 읽지 못하면 null. */
 export function parseLike(text: string, like: Value): Value | null {
   if (like.t === 'mix') return readMix(/평가|심사|\+/.test(text) ? text : `${text} 평가`)?.mix ?? null
   if (like.t === 'items' || like.t === 'stance') return null
   if (like.t === 'text') return text.trim() ? { t: 'text', text: text.trim() } : null
+  if (like.t === 'format') { const names = formatsIn(text); return names.length === 1 ? { t: 'format', name: names[0] } : null }
   if (like.t === 'range') {
     const [a, b] = findValues(text).map((f) => f.value)
     return a?.t === 'when' ? { t: 'range', from: a, to: b?.t === 'when' ? b : a } : null

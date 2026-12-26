@@ -13,9 +13,10 @@ export interface Change {
   edits: Edit[]
 }
 
-const one = (t: string) => (/\n/.test(t) ? cells(t) : t.replace(/\s+/g, ' ').trim())
+/** 공지에는 한 줄로 적는다 */
+const one = (t: string) => cells(t).replace(/\s*\n\s*/g, ' / ').replace(/\s+/g, ' ').trim()
 
-/** 비율 칸처럼 이름과 숫자가 줄마다 나뉜 글은 "심사위원 50% + 상호평가 50%"로 잇는다. 맨 위 합계(100%)는 뺀다. */
+/** 비율 칸처럼 이름과 숫자가 줄마다 나뉜 글은 "심사위원 50% + 상호평가 50%"로 잇는다. 맨 위 합계(100%)는 뺀다. 비율이 없는 글은 그대로 둔다. */
 export function cells(t: string): string {
   const pct = /^(?:\d+(?:\.\d+)?%|추후 안내)$/
   const out: { who: string; pct?: string }[] = []
@@ -24,7 +25,7 @@ export function cells(t: string): string {
     if (!pct.test(l)) out.push({ who: l })
     else if (last && !last.pct) last.pct = l
   }
-  return out.length ? out.map((x) => (x.pct === '추후 안내' ? `${x.who}(비율 추후 안내)` : [x.who, x.pct].filter(Boolean).join(' '))).join(' + ') : t.replace(/\s+/g, ' ').trim()
+  return out.some((x) => x.pct) ? out.map((x) => (x.pct === '추후 안내' ? `${x.who}(비율 추후 안내)` : [x.who, x.pct].filter(Boolean).join(' '))).join(' + ') : t.trim()
 }
 
 /** 공지에 싣는 "어디: 바꾸기 전 → 바꾼 뒤" 줄 */

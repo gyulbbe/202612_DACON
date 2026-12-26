@@ -1,7 +1,23 @@
-import type { Fact, Line, Mention, Place, Subject } from './types.ts'
+import type { Cell, Fact, Line, Mention, Place, Subject, When } from './types.ts'
 import { labelPhrase } from './phrase.ts'
 import { toLines } from './segment.ts'
 import { findDates, findValues } from './values.ts'
+
+/** 날짜만 적힌 칸인지: "5월 21일(금) 10:00", "2027-06-10", "금" */
+const onlyDate = (t: string) => !/[가-힣]{2}/.test(t.replace(/오전|오후|자정|정오|요일|까지|부터/g, '')) && (findDates(t).length > 0 || /^\s*[월화수목금토일]\s*$/.test(t))
+const FROM = /^(?:시작|개시|오픈|from|start|open)\s*(?:일\s*시|일\s*자|일|시각|시간|날짜|date|time)?$/i
+const UNTIL = /^(?:마감|종료|완료|끝|to|until|end|close|deadline|due)\s*(?:일\s*시|일\s*자|일|시각|시간|날짜|기한|date|time)?$/i
+/** 시작과 마감을 다른 칸에 적은 표에서 이 칸이 어느 쪽인지. 열 이름을 보고, 열 이름이 없으면 날짜 칸이 둘일 때 앞을 시작으로 본다. */
+function sideOf(l: Line, c: Cell): 'start' | 'end' | undefined {
+  const is = (re: RegExp, x: Cell) => re.test((x.col ?? '').replace(/\([^)]*\)/g, '').trim())
+  const days = l.cells!.filter((x) => onlyDate(x.text) && findDates(x.text).length === 1), at = days.indexOf(c)
+  const bare = days.length === 2 && l.cells!.every((x) => !x.col)
+  const from = is(FROM, c) || (bare && at === 0), until = is(UNTIL, c) || (bare && at === 1)
+  const mate = from ? days.find((x) => x.start > c.start && (bare || is(UNTIL, x))) : until ? days.slice(0, Math.max(at, 0)).reverse().find((x) => bare || !is(UNTIL, x)) : undefined
+  // 하루짜리 일정은 두 칸에 같은 날을 적는다. 그때는 어느 칸이나 그날이다.
+  if (mate && squeeze(mate.text) === squeeze(c.text)) return undefined
+  return from ? 'start' : until && mate ? 'end' : undefined
+}
 
 /** 원문에서 비교할 수 있는 값을 모두 모은다. 값은 언제나 코드가 원문에서 잘라 온다. */
 export function collectMentions(places: Place[]): Mention[] {
@@ -14,12 +30,11 @@ export function collectMentions(places: Place[]): Mention[] {
       const asked = /^\s*(?:Q|질문|문)\s*\d*\s*[.:)]/i.test(line.text) ? line.text.search(/[?？]\s/) : -1
       for (const f of findValues(line.text)) {
         if (f.start < asked) continue
-        const start = line.start + f.start, end = line.start + f.end
+        const start = line.start + f.start, end = line.start + f.end, cell = line.cells?.find((c) => c.start <= start && end <= c.end)
         out.push({
           id: `m${out.length}`,
           span: { place: p.id, start, end },
-          raw: f.raw, value: f.value, role: f.role, line,
-          cell: line.cells?.find((c) => c.start <= start && end <= c.end),
+          raw: f.raw, value: f.value, role: f.role ?? (cell && f.value.t === 'when' ? sideOf(line, cell) : undefined), line, cell,
         })
       }
     }
@@ -160,7 +175,7 @@ const DATE_TAIL = /(?:[\s.,/:~∼～(\-–]|\)|20\d{2}\s*년?|\d{1,2}\s*[년월�
 function labelWhen(m: Mention, place: Place, links: Map<string, string>): Subject[] {
   const heads = [...m.line.path].reverse()
   const head = heads[0] ?? ''
-  const row = m.line.cells && !m.line.heading ? m.line.cells.filter((c) => c.end <= (m.cell?.start ?? m.span.start)).map((c) => c.text).join(' ') : ''
+  const row = m.line.cells && !m.line.heading ? m.line.cells.filter((c) => c.end <= (m.cell?.start ?? m.span.start) && !onlyDate(c.text) && /[가-힣A-Za-z\d]/.test(c.text)).map((c) => c.text).join(' ') : ''
   // "10.5(화) 14:00 | 입상자 발표"처럼 날짜가 앞에 오는 표는 다음 칸이 이름이다
   const follow = m.line.cells && !m.line.heading && !row && m.cell && !/[가-힣]{2}/.test(m.cell.text.replace(/오전|오후|요일|까지|부터/g, '')) ? m.line.cells.find((c) => c.start >= m.span.end && !findDates(c.text).length && /[가-힣]{2}/.test(c.text))?.text ?? '' : ''
   const item = !follow && m.line.item && m.line.item !== squeeze(m.line.text) ? m.line.item : ''
@@ -177,7 +192,9 @@ function labelWhen(m: Mention, place: Place, links: Map<string, string>): Subjec
   const reply = tidy(qa ? qa[2] : pre.replace(DATE_TAIL, ''))
   const own = qa && reply.replace(/^(?:네|예|아니요|아니오|아뇨)[,.]?\s*/, '').replace(/[^가-힣]/g, '').length < 3 ? tidy(qa[1].replace(/[?？]\s*$/, '')) : reply
   // "제출 시연", "제출 방법 안내"는 내는 일이 아니라 알려 주는 일이다
-  const near = squeeze([row || follow || item, own].join(' ')).replace(/제출\s*(?:시연|연습|실습|방법|예시|안내|교육)/g, '설명')
+  // "제출물 | 제출 기한", "구분 | 접수 마감 | 결과 발표"처럼 열마다 다른 일정을 적은 표는 열 이름이 그 날짜의 이름이다
+  const col = !follow && m.cell?.col && /접수|신청|모집|응모|공모|제출|기한|발표|심사|평가|시상|예선|본선|결선/.test(m.cell.col) && !/[?？]/.test(m.cell.col) ? m.cell.col : ''
+  const near = squeeze([row || follow || (col ? '' : item), col, own].join(' ')).replace(/제출\s*(?:시연|연습|실습|방법|예시|안내|교육)/g, '설명')
   // 글을 쓴 날은 대회의 날짜가 아니다
   if (/(?:작성|등록|게시|공고|수정)일(?:자|시)?\s*[:：]?$/.test(near)) return []
   if (!m.line.item && EXCEPT.test(m.line.text.slice(Math.max(0, m.span.start - m.line.start - 40)).split(/(?<=[가-힣)][.!?])\s+/).find((s) => s.includes(m.raw)) ?? '')) return []
@@ -275,8 +292,9 @@ function labelWhen(m: Mention, place: Place, links: Map<string, string>): Subjec
   const said = labelPhrase(m)
   if (said.length) return said
   // 하루에 끝나는 "본선 7.24(토) 09:00~18:00"은 본선이 열리는 날이다
-  const oneDay = (!m.role && !end) || /^\s*[~∼～–-]\s*(?:오전|오후)?\s*\d{1,2}\s*(?::\s*\d{2}|시)/.test(post) || !/[월./]\s*\d/.test(m.raw)
-  if (oneDay && /^(?:[-•·○●▪*※□■◦]\s*)?(?:본선|결선)\s*(?:대회|행사|경연|무대)?\s*(?:일시|날짜|일자|일정|당일)?\s*[:：]?$/.test(near)) return [{ stage: stageNear, attr: edge('발표 평가 날짜', '발표 평가 끝', '발표 평가 날짜'), name }]
+  const to = m.role === 'start' && m.cell ? findDates(post)[0]?.value as When | undefined : undefined, day = m.value as When
+  const oneDay = (!m.role && !end) || (to && to.m === day.m && to.d === day.d) || /^\s*[~∼～–-]\s*(?:오전|오후)?\s*\d{1,2}\s*(?::\s*\d{2}|시)/.test(post) || !/[월./]\s*\d/.test(m.raw)
+  if (oneDay && /^(?:[-•·○●▪*※□■◦]\s*)?(?:본선|결선)\s*(?:대회|행사|경연|무대)?\s*(?:일시|날짜|일자|일정|당일)?\s*[:：]?$/.test(ctx)) return [{ stage: stageIn(ctx), attr: edge('발표 평가 날짜', '발표 평가 끝', '발표 평가 날짜'), name }]
   if (stageNear && (item || row || follow || /[:：]/.test(pre))) return [{ stage: stageNear, attr: edge('행사 시작', '행사 끝', '행사 시작'), name }]
   return []
 }
